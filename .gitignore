@@ -1,0 +1,24 @@
+# Xcode & Apple
+*.xcodeproj/
+*.xcworkspace/
+!*.xcworkspace/contents.xcworkspacedata
+xcuserdata/
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.p12
+*.mobileprovision
+*.cer
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# SPM
+.build/
+.swiftpm/
+Packages/

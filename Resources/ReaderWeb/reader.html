@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DaBook Reader</title>
+  <style>
+    :root {
+      --bg: #FAF9F6;
+      --fg: #1C1C1E;
+      --link: #0A66C2;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Georgia", serif;
+      -webkit-user-select: text;
+    }
+    #viewer {
+      width: 100%;
+      height: 100%;
+    }
+    #status {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, sans-serif;
+      font-size: 15px;
+      color: var(--fg);
+      opacity: 0.7;
+      pointer-events: none;
+    }
+    #status.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div id="viewer"></div>
+  <div id="status">Đang mở sách...</div>
+
+  <script type="module">
+    const post = (type, payload = {}) => {
+      try {
+        window.webkit?.messageHandlers?.dabook?.postMessage({ type, ...payload });
+      } catch (e) {
+        console.error('Bridge error:', e);
+      }
+    };
+
+    const THEMES = {
+      light: { bg: '#FAF9F6', fg: '#1C1C1E', link: '#0A66C2' },
+      sepia: { bg: '#F4ECD8', fg: '#3B2F23', link: '#8C5420' },
+      dark:  { bg: '#121214', fg: '#E6E6EA', link: '#6CB4EE' }
+    };
+
+    let currentTheme = 'light';
+    let currentFontSize = 18;
+    let view = null;
+
+    function buildCSS(themeKey, fontSize) {
+      const t = THEMES[themeKey] || THEMES.light;
+      return `
+        @namespace epub "http://www.idpf.org/2007/ops";
+        html, body {
+          background: ${t.bg} !important;
+          color: ${t.fg} !important;
+          font-size: ${fontSize}px !important;
+          line-height: 1.65 !important;
+        }
+        a, a:link, a:visited { color: ${t.link} !important; }
+        img, svg { max-width: 100% !important; height: auto !important; }
+      `;
+    }
+
+    function applyTheme(themeKey, fontSize) {
+      currentTheme = themeKey || currentTheme;
+      currentFontSize = fontSize || currentFontSize;
+      const t = THEMES[currentTheme] || THEMES.light;
+      document.documentElement.style.setProperty('--bg', t.bg);
+      document.documentElement.style.setProperty('--fg', t.fg);
+      document.documentElement.style.setProperty('--link', t.link);
+      if (view && view.renderer && view.renderer.setStyles) {
+        view.renderer.setStyles(buildCSS(currentTheme, currentFontSize));
+      }
+    }
+
+    function flattenTOC(items, level = 0, out = []) {
+      if (!Array.isArray(items)) return out;
+      for (const item of items) {
+        out.push({
+          label: (item.label || '').trim(),
+          href: item.href || '',
+          level
+        });
+        if (item.subitems && item.subitems.length) {
+          flattenTOC(item.subitems, level + 1, out);
+        }
+      }
+      return out;
+    }
+
+    async function openFromBase64(base64Data, filename, initialLocation, themeKey, fontSize) {
+      const statusEl = document.getElementById('status');
+      statusEl.classList.remove('hidden');
+      statusEl.textContent = 'Đang giải mã định dạng sách...';
+      applyTheme(themeKey, fontSize);
+
+      try {
+        await import('./foliate-js/view.js');
+
+        const binary = atob(base64Data);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const file = new File([bytes], filename);
+
+        const container = document.getElementById('viewer');
+        container.innerHTML = '';
+        view = document.createElement('foliate-view');
+        view.style.width = '100%';
+        view.style.height = '100%';
+        container.appendChild(view);
+
+        view.addEventListener('relocate', (e) => {
+          const detail = e.detail || {};
+          post('relocate', {
+            cfi: detail.cfi || '',
+            fraction: typeof detail.fraction === 'number' ? detail.fraction : 0,
+            label: detail.tocItem?.label || ''
+          });
+        });
+
+        view.addEventListener('load', (e) => {
+          const doc = e.detail?.doc;
+          if (doc) {
+            doc.addEventListener('click', (ev) => {
+              if (ev.target.closest('a')) return;
+              const width = window.innerWidth || 1;
+              const x = ev.clientX;
+              if (x < width * 0.25) {
+                view.prev();
+              } else if (x > width * 0.75) {
+                view.next();
+              } else {
+                post('toggleChrome', {});
+              }
+            });
+          }
+        });
+
+        await view.open(file);
+        applyTheme(currentTheme, currentFontSize);
+
+        if (initialLocation) {
+          try { await view.goTo(initialLocation); } catch (_) { await view.init({}); }
+        } else {
+          await view.init({});
+        }
+
+        const toc = flattenTOC(view.book?.toc || []);
+        const meta = view.book?.metadata || {};
+        post('ready', {
+          title: typeof meta.title === 'string' ? meta.title : (meta.title?.vi || meta.title?.en || ''),
+          author: Array.isArray(meta.author) ? meta.author.map(a => a.name || a).join(', ') : (meta.author?.name || ''),
+          toc
+        });
+        statusEl.classList.add('hidden');
+      } catch (err) {
+        statusEl.textContent = 'Không thể mở tệp: ' + (err?.message || err);
+        post('error', { message: String(err?.message || err) });
+      }
+    }
+
+    async function searchBook(query) {
+      if (!view || !query) {
+        post('searchResults', { results: [] });
+        return;
+      }
+      const results = [];
+      try {
+        for await (const item of view.search({ query })) {
+          if (item === 'done') break;
+          if (item.subitems) {
+            for (const sub of item.subitems) {
+              results.push({
+                cfi: sub.cfi || '',
+                excerpt: ((sub.excerpt?.pre || '') + (sub.excerpt?.match || '') + (sub.excerpt?.post || '')).trim(),
+                label: item.label || ''
+              });
+              if (results.length >= 80) break;
+            }
+          } else if (item.cfi) {
+            results.push({
+              cfi: item.cfi,
+              excerpt: ((item.excerpt?.pre || '') + (item.excerpt?.match || '') + (item.excerpt?.post || '')).trim(),
+              label: item.label || ''
+            });
+          }
+          if (results.length >= 80) break;
+        }
+      } catch (err) {
+        console.error('Search failed:', err);
+      }
+      post('searchResults', { results });
+    }
+
+    window.DaBook = {
+      openFromBase64,
+      applyTheme,
+      next: () => view?.next(),
+      prev: () => view?.prev(),
+      goTo: (target) => view?.goTo(target),
+      goToFraction: (fraction) => view?.goToFraction(fraction),
+      search: searchBook
+    };
+
+    post('bridgeLoaded', {});
+  </script>
+</body>
+</html>

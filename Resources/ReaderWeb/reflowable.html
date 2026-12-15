@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes" />
+  <title>DaBook Reflowable Reader</title>
+  <style>
+    :root {
+      --bg: #FAF9F6;
+      --fg: #1C1C1E;
+      --muted: #6E6E73;
+      --accent: #0A66C2;
+      --code-bg: rgba(128,128,128,0.12);
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Georgia", serif;
+      line-height: 1.75;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 48px 28px 96px 28px;
+      word-wrap: break-word;
+    }
+    h1, h2, h3, h4 {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+      line-height: 1.3;
+      margin-top: 1.6em;
+    }
+    pre, code {
+      background: var(--code-bg);
+      border-radius: 6px;
+      font-family: ui-monospace, Menlo, monospace;
+      font-size: 0.9em;
+    }
+    pre { padding: 14px; overflow-x: auto; }
+    code { padding: 2px 5px; }
+    blockquote {
+      border-left: 3px solid var(--muted);
+      margin: 1em 0;
+      padding-left: 16px;
+      color: var(--muted);
+    }
+    img { max-width: 100%; height: auto; border-radius: 6px; }
+    mark.dabook-hit { background: #FFE066; color: #111; border-radius: 3px; padding: 0 2px; }
+  </style>
+</head>
+<body>
+  <main id="content"></main>
+  <script>
+    const post = (type, payload = {}) => {
+      try {
+        window.webkit?.messageHandlers?.dabook?.postMessage({ type, ...payload });
+      } catch (_) {}
+    };
+
+    const THEMES = {
+      light: { bg: '#FAF9F6', fg: '#1C1C1E', muted: '#6E6E73' },
+      sepia: { bg: '#F4ECD8', fg: '#3B2F23', muted: '#7A6752' },
+      dark:  { bg: '#121214', fg: '#E6E6EA', muted: '#98989F' }
+    };
+
+    let scrollTimer = null;
+
+    function applyTheme(themeKey, fontSize) {
+      const t = THEMES[themeKey] || THEMES.light;
+      document.documentElement.style.setProperty('--bg', t.bg);
+      document.documentElement.style.setProperty('--fg', t.fg);
+      document.documentElement.style.setProperty('--muted', t.muted);
+      document.body.style.fontSize = (fontSize || 18) + 'px';
+    }
+
+    function extractTOC() {
+      const headings = Array.from(document.querySelectorAll('#content h1, #content h2, #content h3'));
+      return headings.map((el, idx) => {
+        if (!el.id) el.id = 'dabook-h-' + idx;
+        return {
+          label: (el.textContent || '').trim(),
+          href: '#' + el.id,
+          level: Math.max(0, parseInt(el.tagName.substring(1), 10) - 1)
+        };
+      });
+    }
+
+    function reportProgress() {
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const fraction = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+      post('relocate', {
+        cfi: String(fraction.toFixed(6)),
+        fraction,
+        label: Math.round(fraction * 100) + '%'
+      });
+    }
+
+    window.addEventListener('scroll', () => {
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(reportProgress, 180);
+    }, { passive: true });
+
+    document.addEventListener('click', (ev) => {
+      if (ev.target.closest('a')) return;
+      post('toggleChrome', {});
+    });
+
+    function loadHTML(base64Html, initialFraction, themeKey, fontSize) {
+      applyTheme(themeKey, fontSize);
+      const bytes = Uint8Array.from(atob(base64Html), c => c.charCodeAt(0));
+      const html = new TextDecoder('utf-8').decode(bytes);
+      document.getElementById('content').innerHTML = html;
+
+      const toc = extractTOC();
+      post('ready', { toc });
+
+      requestAnimationFrame(() => {
+        const frac = parseFloat(initialFraction);
+        if (!isNaN(frac) && frac > 0) {
+          const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+          window.scrollTo(0, frac * maxScroll);
+        }
+      });
+    }
+
+    function goTo(target) {
+      if (typeof target === 'string' && target.startsWith('#')) {
+        const el = document.querySelector(target);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      const frac = parseFloat(target);
+      if (!isNaN(frac)) {
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        window.scrollTo({ top: frac * maxScroll, behavior: 'smooth' });
+      }
+    }
+
+    function search(query) {
+      const root = document.getElementById('content');
+      root.querySelectorAll('mark.dabook-hit').forEach(m => {
+        m.replaceWith(document.createTextNode(m.textContent));
+      });
+      if (!query || !query.trim()) {
+        post('searchResults', { results: [] });
+        return;
+      }
+      const q = query.trim().toLowerCase();
+      const blocks = Array.from(root.querySelectorAll('p, li, h1, h2, h3, blockquote, pre'));
+      const results = [];
+      blocks.forEach((el, idx) => {
+        const txt = el.textContent || '';
+        const pos = txt.toLowerCase().indexOf(q);
+        if (pos !== -1 && results.length < 80) {
+          if (!el.id) el.id = 'dabook-s-' + idx;
+          const start = Math.max(0, pos - 40);
+          const end = Math.min(txt.length, pos + q.length + 60);
+          results.push({
+            cfi: '#' + el.id,
+            excerpt: txt.slice(start, end).trim(),
+            label: 'Đoạn ' + (idx + 1)
+          });
+        }
+      });
+      post('searchResults', { results });
+    }
+
+    window.DaBookDoc = { loadHTML, applyTheme, goTo, search };
+    post('bridgeLoaded', {});
+  </script>
+</body>
+</html>

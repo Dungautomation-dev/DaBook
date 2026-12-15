@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=4.0, user-scalable=yes" />
+  <title>DaBook DjVu Reader</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #1C1C1E;
+      color: #F2F2F7;
+      font-family: -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      box-shadow: 0 8px 30px rgba(0,0,0,0.45);
+    }
+    #msg {
+      padding: 24px;
+      text-align: center;
+      max-width: 440px;
+      line-height: 1.5;
+      opacity: 0.85;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="pageCanvas" style="display:none;"></canvas>
+  <div id="msg">Đang tải tài liệu DjVu...</div>
+  <script>
+    const post = (type, payload = {}) => {
+      try {
+        window.webkit?.messageHandlers?.dabook?.postMessage({ type, ...payload });
+      } catch (_) {}
+    };
+
+    let djvuDoc = null;
+    let currentPage = 1;
+    let totalPages = 1;
+
+    async function renderPage(pageNum) {
+      if (!djvuDoc) return;
+      currentPage = Math.max(1, Math.min(totalPages, pageNum));
+      const page = await djvuDoc.getPage(currentPage);
+      const imageData = page.getImageData();
+      const canvas = document.getElementById('pageCanvas');
+      canvas.width = imageData.width;
+      canvas.height = imageData.height;
+      canvas.getContext('2d').putImageData(imageData, 0, 0);
+      canvas.style.display = 'block';
+      document.getElementById('msg').style.display = 'none';
+      post('relocate', {
+        cfi: String(currentPage),
+        fraction: totalPages > 1 ? (currentPage - 1) / (totalPages - 1) : 1,
+        label: `Trang ${currentPage} / ${totalPages}`
+      });
+    }
+
+    async function openFromBase64(base64Data, initialPage) {
+      try {
+        if (typeof DjVu === 'undefined') {
+          document.getElementById('msg').textContent =
+            'Định dạng DjVu cần tệp djvu.js trong gói tài nguyên. Vui lòng chạy build CI để tự động đóng gói djvu.js.';
+          post('error', { message: 'djvu.js chưa được đóng gói' });
+          return;
+        }
+        const binary = atob(base64Data);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        djvuDoc = new DjVu.Document(bytes.buffer);
+        totalPages = djvuDoc.getPagesQuantity();
+        post('ready', { totalPages, toc: [] });
+        await renderPage(parseInt(initialPage, 10) || 1);
+      } catch (err) {
+        document.getElementById('msg').textContent = 'Không thể mở tệp DjVu: ' + (err?.message || err);
+        post('error', { message: String(err?.message || err) });
+      }
+    }
+
+    document.addEventListener('click', (ev) => {
+      const w = window.innerWidth || 1;
+      if (ev.clientX < w * 0.25) renderPage(currentPage - 1);
+      else if (ev.clientX > w * 0.75) renderPage(currentPage + 1);
+      else post('toggleChrome', {});
+    });
+
+    window.DaBookDjVu = {
+      openFromBase64,
+      goTo: (p) => renderPage(parseInt(p, 10) || 1),
+      goToFraction: (f) => renderPage(Math.max(1, Math.round(f * (totalPages - 1)) + 1)),
+      next: () => renderPage(currentPage + 1),
+      prev: () => renderPage(currentPage - 1)
+    };
+    post('bridgeLoaded', {});
+  </script>
+  <script src="./djvu.js" onerror="console.warn('djvu.js optional bundle missing')"></script>
+</body>
+</html>
