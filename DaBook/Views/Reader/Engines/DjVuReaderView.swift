@@ -43,6 +43,7 @@ struct DjVuReaderView: UIViewRepresentable {
             self.parent = parent
         }
 
+        @MainActor
         func bindController() {
             parent.controller.onGoToTarget = { [weak self] target in
                 self?.webView?.evaluateJavaScript("window.DaBookDjVu?.goTo('\(target)')")

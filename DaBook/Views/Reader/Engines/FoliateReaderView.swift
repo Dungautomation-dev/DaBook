@@ -48,6 +48,7 @@ struct FoliateReaderView: UIViewRepresentable {
             self.parent = parent
         }
 
+        @MainActor
         func bindController() {
             parent.controller.onGoToTarget = { [weak self] target in
                 let escaped = Self.jsString(target)
@@ -134,6 +135,7 @@ struct FoliateReaderView: UIViewRepresentable {
             }
         }
 
+        @MainActor
         private func openBookInWebView() {
             let url = parent.fileURL
             let initialPos = parent.initialPosition ?? ""

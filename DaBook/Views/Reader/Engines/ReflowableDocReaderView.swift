@@ -44,6 +44,7 @@ struct ReflowableDocReaderView: UIViewRepresentable {
             self.parent = parent
         }
 
+        @MainActor
         func bindController() {
             parent.controller.onGoToTarget = { [weak self] target in
                 let escaped = Self.jsString(target)

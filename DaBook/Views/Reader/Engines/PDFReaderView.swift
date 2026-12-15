@@ -102,6 +102,7 @@ struct PDFReaderView: UIViewRepresentable {
             NotificationCenter.default.removeObserver(self)
         }
 
+        @MainActor
         func bindController() {
             parent.controller.onGoToTarget = { [weak self] target in
                 guard let self, let doc = self.document, let pdfView = self.pdfView,
