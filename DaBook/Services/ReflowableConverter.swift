@@ -24,7 +24,12 @@ enum ReflowableConverter {
         guard let data = try? Data(contentsOf: url) else { return "" }
         if let utf8 = String(data: data, encoding: .utf8) { return utf8 }
         if let utf16 = String(data: data, encoding: .utf16) { return utf16 }
-        if let win = String(data: data, encoding: .windowsCP1258) { return win }
+        let win1258 = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.windowsVietnamese.rawValue)
+            )
+        )
+        if let win = String(data: data, encoding: win1258) { return win }
         if let latin = String(data: data, encoding: .isoLatin1) { return latin }
         return String(decoding: data, as: UTF8.self)
     }
